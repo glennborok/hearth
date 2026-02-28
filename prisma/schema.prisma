@@ -1,0 +1,292 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ─── Auth ────────────────────────────────────────────────────────────────────
+
+model User {
+  id            String    @id @default(cuid())
+  email         String    @unique
+  emailVerified DateTime?
+  name          String?
+  image         String?
+  password      String?   // hashed with bcrypt
+  householdId   String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  household     Household?       @relation(fields: [householdId], references: [id])
+  accounts      Account[]
+  sessions      Session[]
+  plaidItems    PlaidItem[]
+  calendarTokens CalendarToken[]
+  completedTodos TodoItem[]      @relation("CompletedBy")
+}
+
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String? @db.Text
+  access_token      String? @db.Text
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String? @db.Text
+  session_state     String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime
+
+  @@unique([identifier, token])
+}
+
+// ─── Household & Invites ─────────────────────────────────────────────────────
+
+model Household {
+  id        String   @id @default(cuid())
+  name      String   @default("Our Home")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  members      User[]
+  invites      Invite[]
+  expenses     Expense[]
+  calendarEvents CalendarEvent[]
+  weddingData  WeddingData?
+}
+
+model Invite {
+  id          String    @id @default(cuid())
+  token       String    @unique @default(cuid())
+  email       String
+  householdId String
+  expiresAt   DateTime
+  usedAt      DateTime?
+  createdAt   DateTime  @default(now())
+
+  household Household @relation(fields: [householdId], references: [id], onDelete: Cascade)
+}
+
+// ─── Finances ────────────────────────────────────────────────────────────────
+
+model PlaidItem {
+  id              String   @id @default(cuid())
+  userId          String
+  accessToken     String   // AES-encrypted
+  itemId          String   @unique
+  institutionName String?
+  institutionId   String?
+  cursor          String?  // for transaction sync
+  lastSynced      DateTime?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  user     User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  accounts PlaidAccount[]
+}
+
+model PlaidAccount {
+  id           String   @id @default(cuid())
+  plaidItemId  String
+  accountId    String   @unique
+  name         String
+  officialName String?
+  type         String   // depository, credit, investment, loan
+  subtype      String?
+  mask         String?
+  currentBalance Float?
+  availableBalance Float?
+  limitBalance   Float?
+  isoCurrencyCode String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  plaidItem    PlaidItem     @relation(fields: [plaidItemId], references: [id], onDelete: Cascade)
+  transactions Transaction[]
+}
+
+model Transaction {
+  id             String   @id @default(cuid())
+  plaidAccountId String
+  transactionId  String   @unique
+  amount         Float
+  date           DateTime
+  name           String
+  merchantName   String?
+  category       String[]
+  categoryId     String?
+  pending        Boolean  @default(false)
+  paymentChannel String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  plaidAccount PlaidAccount @relation(fields: [plaidAccountId], references: [id], onDelete: Cascade)
+}
+
+model Expense {
+  id          String   @id @default(cuid())
+  householdId String
+  amount      Float
+  description String
+  category    String
+  date        DateTime
+  addedBy     String?  // userId
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  household Household @relation(fields: [householdId], references: [id], onDelete: Cascade)
+}
+
+// ─── Calendar ────────────────────────────────────────────────────────────────
+
+model CalendarToken {
+  id           String   @id @default(cuid())
+  userId       String
+  provider     String   // "google" | "outlook"
+  accessToken  String   @db.Text // AES-encrypted
+  refreshToken String?  @db.Text // AES-encrypted
+  expiresAt    DateTime?
+  scope        String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, provider])
+}
+
+model CalendarEvent {
+  id          String   @id @default(cuid())
+  householdId String
+  externalId  String
+  provider    String   // "google" | "outlook"
+  userId      String   // which member's calendar
+  title       String
+  description String?
+  location    String?
+  start       DateTime
+  end         DateTime
+  allDay      Boolean  @default(false)
+  colorId     String?
+  htmlLink    String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  household Household @relation(fields: [householdId], references: [id], onDelete: Cascade)
+
+  @@unique([externalId, provider, userId])
+}
+
+// ─── Wedding ─────────────────────────────────────────────────────────────────
+
+model WeddingData {
+  id          String   @id @default(cuid())
+  householdId String   @unique
+  weddingDate DateTime @default(dbgenerated("'2026-05-24T00:00:00Z'::timestamp"))
+  totalBudget Float    @default(100000)
+  venue       String?
+  notes       String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  household   Household    @relation(fields: [householdId], references: [id], onDelete: Cascade)
+  todos       TodoItem[]
+  budgetItems BudgetItem[]
+  vendors     Vendor[]
+  guests      Guest[]
+}
+
+model TodoItem {
+  id          String    @id @default(cuid())
+  weddingId   String
+  title       String
+  category    String    // "venue", "catering", "flowers", etc.
+  dueDate     DateTime?
+  completedAt DateTime?
+  completedBy String?   // userId
+  sortOrder   Int       @default(0)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  weddingData  WeddingData @relation(fields: [weddingId], references: [id], onDelete: Cascade)
+  completedUser User?      @relation("CompletedBy", fields: [completedBy], references: [id])
+}
+
+model BudgetItem {
+  id            String   @id @default(cuid())
+  weddingId     String
+  category      String
+  description   String?
+  plannedAmount Float
+  actualAmount  Float    @default(0)
+  isPaid        Boolean  @default(false)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  weddingData WeddingData @relation(fields: [weddingId], references: [id], onDelete: Cascade)
+}
+
+model Vendor {
+  id              String    @id @default(cuid())
+  weddingId       String
+  name            String
+  category        String    // "photographer", "florist", "caterer", etc.
+  contactName     String?
+  email           String?
+  phone           String?
+  website         String?
+  contractSigned  Boolean   @default(false)
+  depositPaid     Boolean   @default(false)
+  depositAmount   Float?
+  totalAmount     Float?
+  notes           String?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  weddingData WeddingData @relation(fields: [weddingId], references: [id], onDelete: Cascade)
+}
+
+model Guest {
+  id          String   @id @default(cuid())
+  weddingId   String
+  firstName   String
+  lastName    String
+  email       String?
+  phone       String?
+  side        String   @default("both") // "partner1", "partner2", "both"
+  rsvpStatus  String   @default("pending") // "pending", "attending", "declined", "maybe"
+  plusOne     Boolean  @default(false)
+  plusOneName String?
+  dietary     String?
+  tableNumber Int?
+  notes       String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  weddingData WeddingData @relation(fields: [weddingId], references: [id], onDelete: Cascade)
+}
